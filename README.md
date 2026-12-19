@@ -4,50 +4,62 @@
 
 Jogo 2D de exploração estilo metroidvania para Android, feito em **C# puro
 com .NET for Android, sem game engine** (sem Unity, sem Godot, sem MAUI):
-motor próprio em Canvas, física AABB, sprites recortados de folhas,
-backgrounds com parallax, partículas, inimigos, checkpoints e controles touch.
+motor próprio em Canvas, **pixel art de verdade** em grade fixa
+(tile-fonte 32×32, Nara 32×48, nearest-neighbor sem suavização),
+mapa conectado com transições estilo Hollow Knight e escala alinhada
+ao tamanho da personagem.
 
 **Criado por Joao — [@b13_coringadas](https://youtube.com/@b13_coringadas)**
 
-## O jogo
+## A história
 
-Você é **Nara**, exploradora de capa turquesa com uma agulha de cristal e uma
-mariposa-lanterna dourada. Explore 4 áreas conectadas, derrote inimigos e
-colete os 4 fragmentos de luz para abrir o portão final.
+Há cem anos, o reino de **Aurélia** vivia sob a Grande Lâmpada, um sol
+artificial aceso no topo da Torre do Amanhecer. Numa noite, a Lâmpada
+caiu e se partiu em **quatro Brasas** — e a Noite Eterna começou.
 
-1. **Bosque de Vidro** — musgo, raízes e cristais
-2. **Caverna de Âmbar** — rocha quente e estalactites
-3. **Canais Afogados** — cidade antiga azul e água
-4. **Forja de Cinzas** — pedra negra, ferro e lava
+Você é **Nara**, a última aprendiz dos Acendedores, com a agulha de
+cristal da sua mestra e **Lume**, a mariposa nascida da última faísca.
+Recolha as quatro Brasas, reacenda a Torre e traga a manhã de volta.
+Cuidado com **Vesper**, o Colecionador de Sombras.
+
+## As áreas (mapa único conectado)
+
+1. **Bosque de Vidro** — início, placa da mestra, Brasa 1 (pulo duplo)
+2. **Caverna de Âmbar** — a mina dos Acendedores, Brasa 2 (dash)
+3. **Canais Afogados** — aquedutos inundados, Brasa 3 (impulso na água)
+4. **Forja de Cinzas** — onde a Lâmpada nasceu, Brasa 4
+5. **Torre do Amanhecer** — subida final e o reacendimento
+
+Portas e túneis ligam as salas com fade, o nome da área aparece ao
+entrar, bancos de descanso curam e salvam, placas contam a história
+e atalhos abrem caminhos de volta.
 
 ## Controles
 
-- **Touch:** botões de mover, pular (pulo duplo), atacar e dash
-- **Teclado/gamepad:** setas ou A/D, espaço/W para pular, J para atacar, K para dash, P para pausar
+- **Touch:** mover, pular, atacar e dash (após a Brasa 2)
+- **Teclado/gamepad:** setas ou A/D, espaço/W pular, J atacar, K dash, P pausar
+
+## Assets pixel editáveis
+
+Os sprites são pixel art em grade 32, editáveis no navegador
+(Pixelorama/Piskel): folhas da Nara, inimigos, props, tilesets
+seamless por área e backgrounds em parallax. No repositório eles
+ficam em `assets-src/*.b64`; o `build.sh` decodifica para `Assets/`.
 
 ## Build do APK no GitHub
 
-O workflow `.github/workflows/build-apk.yml` compila a cada push na branch
-`main` (ou manualmente em **Actions → Build APK → Run workflow**) e publica o
-artefato **`lumenfall-debug-apk`** com o `lumenfall.apk` dentro.
+O workflow `.github/workflows/build-apk.yml` compila a cada push na
+branch `main` e publica o artefato **`lumenfall-debug-apk`**.
 
 Build local: `./build.sh` (requer .NET SDK 8 + `dotnet workload install
-android`, JDK 17 e Android SDK 33). O script decodifica os sprites de
-`assets-src/*.b64` e roda `dotnet publish -c Release -f net8.0-android33.0`.
-
-## Estrutura
-
-- `MainActivity.cs` — tela cheia paisagem
-- `GameView.cs` — motor 2D completo do jogo em C#
-- `Lumenfall.csproj` — projeto .NET for Android (net8.0-android33.0)
-- `Properties/AndroidManifest.xml` — manifesto Android
-- `assets-src/*.b64` — sprites, backgrounds, ícone e capa em base64;
-  o `build.sh` decodifica para `Assets/` e `Resources/drawable/`
-- `build.sh` — build local/CI do APK
+android`, JDK 17 e Android SDK 33).
 
 ## Versão
 
-- **v0.2.0** (versionCode 2) — porte completo de Java para **C#**,
-  mantendo as 4 áreas, parallax, inimigos, fragmentos, checkpoints,
-  mini-mapa e portão final.
+- **v0.3.0** (versionCode 3) — história de Aurélia, mapa em grade de
+  tiles alinhado à Nara, salas conectadas com fade, bancos/placas,
+  habilidades por Brasa, **pixel art** com assets editáveis e
+  correções de performance (só tiles visíveis, sprites pré-escalados,
+  física em passo fixo).
+- v0.2.0 — porte de Java para C#.
 - v0.1.0 — primeira versão jogável em Java.

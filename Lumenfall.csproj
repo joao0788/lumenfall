@@ -6,8 +6,8 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>Lumenfall</RootNamespace>
     <ApplicationId>com.b13.lumenfall</ApplicationId>
-    <ApplicationVersion>2</ApplicationVersion>
-    <ApplicationDisplayVersion>0.2.0</ApplicationDisplayVersion>
+    <ApplicationVersion>3</ApplicationVersion>
+    <ApplicationDisplayVersion>0.3.0</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <AndroidManifest>Properties\AndroidManifest.xml</AndroidManifest>
     <Nullable>enable</Nullable>
