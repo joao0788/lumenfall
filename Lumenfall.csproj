@@ -15,6 +15,7 @@
     <!-- APK leve e compativel: sem AOT/trim agressivo nesta fase -->
     <RunAOTCompilation>false</RunAOTCompilation>
     <PublishTrimmed>true</PublishTrimmed>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
   </PropertyGroup>
 
