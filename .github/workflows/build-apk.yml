@@ -11,17 +11,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Instalar plataforma e build-tools
+      - name: Instalar workload Android e SDK 33
         run: |
+          dotnet workload install android
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" "build-tools;33.0.2"
 
-      - name: Compilar e gerar APK
+      - name: Compilar e gerar APK (C# sem game engine)
         run: |
           chmod +x build.sh
           ./build.sh
