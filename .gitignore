@@ -1,6 +1,7 @@
+bin/
+obj/
 build/
-debug.keystore
 *.apk
-assets/*.png
-assets/*.jpg
-res/drawable/ic_launcher.png
+Assets/*.png
+Assets/*.jpg
+Resources/drawable/ic_launcher.png

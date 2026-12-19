@@ -2,8 +2,9 @@
 
 ![Capa do LUMENFALL](capa-lumenfall.jpg)
 
-Jogo 2D de exploração estilo metroidvania para Android, feito **sem game engine**:
-motor próprio em Java + Canvas, física AABB, sprites recortados de folhas,
+Jogo 2D de exploração estilo metroidvania para Android, feito em **C# puro
+com .NET for Android, sem game engine** (sem Unity, sem Godot, sem MAUI):
+motor próprio em Canvas, física AABB, sprites recortados de folhas,
 backgrounds com parallax, partículas, inimigos, checkpoints e controles touch.
 
 **Criado por Joao — [@b13_coringadas](https://youtube.com/@b13_coringadas)**
@@ -30,19 +31,23 @@ O workflow `.github/workflows/build-apk.yml` compila a cada push na branch
 `main` (ou manualmente em **Actions → Build APK → Run workflow**) e publica o
 artefato **`lumenfall-debug-apk`** com o `lumenfall.apk` dentro.
 
-Não usa Gradle nem engine: o `build.sh` compila com `javac` e gera o APK com
-`d8`, `aapt`, `zipalign` e `apksigner` do Android SDK.
+Build local: `./build.sh` (requer .NET SDK 8 + `dotnet workload install
+android`, JDK 17 e Android SDK 33). O script decodifica os sprites de
+`assets-src/*.b64` e roda `dotnet publish -c Release -f net8.0-android33.0`.
 
 ## Estrutura
 
-- `src/com/b13/lumenfall/MainActivity.java` — tela cheia paisagem
-- `src/com/b13/lumenfall/GameView.java` — motor 2D completo do jogo
-- `assets-src/*.b64` — sprites da Nara, tiles de chão, inimigos/props,
-  backgrounds e ícone em base64; o `build.sh` decodifica para `assets/` e
-  `res/drawable/` antes de empacotar
+- `MainActivity.cs` — tela cheia paisagem
+- `GameView.cs` — motor 2D completo do jogo em C#
+- `Lumenfall.csproj` — projeto .NET for Android (net8.0-android33.0)
+- `Properties/AndroidManifest.xml` — manifesto Android
+- `assets-src/*.b64` — sprites, backgrounds, ícone e capa em base64;
+  o `build.sh` decodifica para `Assets/` e `Resources/drawable/`
 - `build.sh` — build local/CI do APK
 
 ## Versão
 
-- **v0.1.0** (versionCode 1) — primeira versão jogável: 4 áreas, parallax,
-  inimigos, fragmentos, checkpoints, mini-mapa e portão final.
+- **v0.2.0** (versionCode 2) — porte completo de Java para **C#**,
+  mantendo as 4 áreas, parallax, inimigos, fragmentos, checkpoints,
+  mini-mapa e portão final.
+- v0.1.0 — primeira versão jogável em Java.
