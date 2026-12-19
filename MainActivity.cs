@@ -52,6 +52,12 @@ public class MainActivity : Activity
         base.OnPause();
     }
 
+    protected override void OnDestroy()
+    {
+        gameView?.ReleaseAudio();
+        base.OnDestroy();
+    }
+
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);

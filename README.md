@@ -24,7 +24,7 @@ Cuidado com **Vesper**, o Colecionador de Sombras.
 
 ## As áreas (mapa único conectado)
 
-1. **Bosque de Vidro** — início, placa da mestra, Brasa 1 (pulo duplo)
+1. **Bosque de Vidro** — início, placa da mestra, Brasa 1 (Asas de Lume: planar)
 2. **Caverna de Âmbar** — a mina dos Acendedores, Brasa 2 (dash)
 3. **Canais Afogados** — aquedutos inundados, Brasa 3 (impulso na água)
 4. **Forja de Cinzas** — onde a Lâmpada nasceu, Brasa 4
@@ -36,8 +36,13 @@ e atalhos abrem caminhos de volta.
 
 ## Controles
 
-- **Touch:** mover, pular, atacar e dash (após a Brasa 2)
-- **Teclado/gamepad:** setas ou A/D, espaço/W pular, J atacar, K dash, P pausar
+- **Touch:** mover, pular (toque 2x = pulo duplo com giro, desde o
+  início), atacar, dash (após a Brasa 2) e ▼ para descer de
+  plataforma flutuante; segurar PULAR caindo plana (após a Brasa 1)
+- **Teclado/gamepad:** setas ou A/D, espaço/W pular (2x = duplo),
+  J atacar, K dash, S/↓ descer da plataforma, P pausar
+- **Som:** botão SOM no título/pausa (música ambiente por área +
+  efeitos; preferência salva)
 
 ## Assets pixel editáveis
 
@@ -56,7 +61,19 @@ android`, JDK 17 e Android SDK 33).
 
 ## Versão
 
-- **v0.4.0** (versionCode 4) — pixel art refeita detalhe por detalhe:
+- **v0.5.0** (versionCode 5) — jogabilidade e som: pulo duplo com
+  giro desde o início (Brasa 1 vira Asas de Lume: planar segurando
+  PULAR + duplo mais alto); plataformas flutuantes com colisão
+  varrida one-way (tolerância de borda, snap de chão, botão ▼ para
+  descer); animações novas da Nara (idle 4, corrida 8, pulo/ápice/
+  queda/pouso, giro 4, ataque 3, dash 3, agachar, planar, vitória 2),
+  Lume 4 frames e inimigos com 4 frames de locomoção/voo + ataque,
+  dano e morte por área; IA com alerta telegrafado, investida/
+  mergulho e recuperação; combo de ataque com buffer, pogo, hitstop,
+  screen shake, câmera com lookahead/deadzone, coyote/buffer maiores,
+  gravidade de ápice/queda; 24 efeitos sonoros e 5 músicas ambiente
+  em loop originais sintetizados (OGG em `assets-src/*.b64`).
+- v0.4.0 (versionCode 4) — pixel art refeita detalhe por detalhe:
   Nara sombreada com capa/cabelo/agulha de cristal e animações
   (idle, corrida, pulo, queda, dash com rastro, ataque com arco,
   dano, vitória), Lume detalhada com asas animadas, inimigos com

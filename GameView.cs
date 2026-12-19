@@ -4,9 +4,10 @@ using System.Diagnostics;
 using System.Threading;
 using Android.Content;
 using Android.Graphics;
+using Android.Media;
 using Android.Views;
 
-// LUMENFALL v0.4.0 — motor 2D proprio em C# (sem game engine).
+// LUMENFALL v0.5.0 — motor 2D proprio em C# (sem game engine).
 // Mundo em grade de tiles alinhada ao tamanho da Nara (referencia: Hollow Knight):
 // 1 tile = 64 unidades, Nara = 0,7 x 1,6 tile, camera ~20 x 11,25 tiles.
 // Performance: sprites pre-escalados no load, so tiles visiveis desenhados,
@@ -24,7 +25,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     private const float StepDt = 1f / 60f;
 
     private enum State { Title, Intro, Playing, Ability, Paused, Victory }
-    private enum Btn { None, Left, Right, Jump, Attack, Dash, Pause }
+    private enum Btn { None, Left, Right, Jump, Attack, Dash, Pause, Down }
 
     // ---------- salas ----------
     private sealed class Door
@@ -110,6 +111,9 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         public int Dir = -1;
         public float Flash, TouchCd, Seed;
         public bool Dead;
+        public float HomeX, HomeY, AnimT;
+        public int AiState; // 0 patrulha 1 alerta(telegrafo) 2 ataque 3 recuperacao 4 atordoado 5 morrendo
+        public float AiTime, DeathTime, DiveVx, DiveVy;
     }
 
     private sealed class Particle
@@ -136,7 +140,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     private static readonly string[] BrasaNames =
         { "Brasa do Bosque", "Brasa da Caverna", "Brasa dos Canais", "Brasa da Forja" };
     private static readonly string[] AbilityNames =
-        { "ASAS DE LUME — pulo duplo!", "PASSO DE FAÍSCA — dash!", "IMPULSO DE MARÉ — nade com o pulo!", "O PORTÃO DA TORRE SE ABRIU" };
+        { "ASAS DE LUME — segure PULAR no ar para planar!", "PASSO DE FAÍSCA — dash!", "IMPULSO DE MARÉ — nade com o pulo!", "O PORTÃO DA TORRE SE ABRIU" };
     private static readonly string[] IntroPages =
     {
         "Há cem anos, o reino de Aurélia vivia sob a\nGrande Lâmpada, um sol artificial aceso no topo\nda Torre do Amanhecer. A noite nunca chegava.",
@@ -153,13 +157,23 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
 
     // sprites pre-escalados (2x do tamanho de mundo)
     private Bitmap?[] naraIdle = new Bitmap?[4];
-    private Bitmap?[] naraRun = new Bitmap?[6];
-    private Bitmap? naraJump, naraFall, naraDash, naraHurt, naraAttack, naraVictory;
-    private Bitmap?[,] enemyGround = new Bitmap?[5, 2];
-    private Bitmap?[,] enemyFly = new Bitmap?[5, 2];
+    private Bitmap?[] naraRun = new Bitmap?[8];
+    private Bitmap?[] naraSpin = new Bitmap?[4];
+    private Bitmap?[] naraAttackF = new Bitmap?[3];
+    private Bitmap?[] naraDashF = new Bitmap?[3];
+    private Bitmap?[] naraVictoryF = new Bitmap?[2];
+    private Bitmap?[] slashF = new Bitmap?[2];
+    private Bitmap? naraJump, naraApex, naraFall, naraLand, naraCrouch, naraHurt, naraGlide;
+    private Bitmap? naraDash, naraAttack, naraVictory; // aliases p/ telas
+    private Bitmap?[,] enemyGround = new Bitmap?[5, 4];
+    private Bitmap?[,] enemyFly = new Bitmap?[5, 4];
+    private Bitmap?[] enemyAtkG = new Bitmap?[5];
+    private Bitmap?[] enemyAtkF = new Bitmap?[5];
+    private Bitmap?[] enemyHurt = new Bitmap?[5];
+    private Bitmap?[] enemyDeath = new Bitmap?[5];
     private Bitmap?[] benchBmp = new Bitmap?[5];
     private Bitmap?[] signBmp = new Bitmap?[5];
-    private Bitmap?[] lumeBmp = new Bitmap?[2];
+    private Bitmap?[] lumeBmp = new Bitmap?[4];
     private Bitmap? brasaBmp, archBmp, gateBmp, slashBmp, heartFull, heartEmpty;
     private Bitmap?[] propA = new Bitmap?[5];
     private Bitmap?[] propB = new Bitmap?[5];
@@ -199,6 +213,11 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     private float coyote, jumpBuffer, runAnim;
     private bool canDouble, canDashAir;
     private float dashTime, dashCd, attackTime, attackCd, hurtTime, invuln;
+    private float doubleAnim, landTime, attackBuffer, hitstop, shake, dropTimer, stepTimer;
+    private float fallPeak, ambientTimer, glideSndCd;
+    private int comboStep;
+    private bool onPlatform, wasGrounded, jumpHeld, keyJump, gliding, wasInWater;
+    private Sign? prevNearSign;
     private int hp = 5;
     private float safeX, safeY;
     private int safeRoom;
@@ -220,6 +239,14 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     private bool keyLeft, keyRight;
     private bool btnLeft, btnRight;
 
+    // audio (SFX originais sintetizados + musica ambiente por area)
+    private SoundPool? soundPool;
+    private readonly Dictionary<string, int> sfxIds = new();
+    private MediaPlayer? musicPlayer;
+    private int musicArea = -1;
+    private bool soundOn = true;
+    private bool audioReady;
+
     public GameView(Context context) : base(context)
     {
         this.context = context;
@@ -230,6 +257,8 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         BuildRooms();
         LoadSprites();
         LoadSave();
+        soundOn = Prefs().GetBoolean("sound", true);
+        InitAudio();
         EnterRoom(benchRoom, benchSpawnX, benchSpawnY, instant: true);
     }
 
@@ -259,29 +288,42 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         var foes = LoadAsset("inimigos-pixel.png");
         var props = LoadAsset("props-pixel.png");
         var tiles = LoadAsset("tiles-pixel.png");
-        naraIdle[0] = FramePixel(nara, 32, 48, 0, 0, 2);
-        naraIdle[1] = FramePixel(nara, 32, 48, 1, 0, 2);
-        naraIdle[2] = naraIdle[0];
-        naraIdle[3] = naraIdle[1];
-        for (int i = 0; i < 4; i++) naraRun[i] = FramePixel(nara, 32, 48, 2 + i, 0, 2);
-        naraRun[4] = naraRun[0];
-        naraRun[5] = naraRun[2];
-        naraJump = FramePixel(nara, 32, 48, 6, 0, 2);
-        naraFall = FramePixel(nara, 32, 48, 7, 0, 2);
-        naraDash = FramePixel(nara, 32, 48, 0, 1, 2);
-        naraAttack = FramePixel(nara, 32, 48, 1, 1, 2);
-        naraHurt = FramePixel(nara, 32, 48, 2, 1, 2);
-        naraVictory = FramePixel(nara, 32, 48, 3, 1, 2);
-        lumeBmp[0] = FramePixel(nara, 32, 48, 4, 1, 2);
-        lumeBmp[1] = FramePixel(nara, 32, 48, 5, 1, 2);
-        slashBmp = FramePixel(nara, 32, 48, 6, 1, 2);
+        // Folha v0.5.0 256x240: idle4 run8 pulo/apice/queda/pouso giro4
+        // ataque3 dash3 agachar dano vitoria2 lume4 corte2 planar.
+        for (int i = 0; i < 4; i++) naraIdle[i] = FramePixel(nara, 32, 48, i, 0, 2);
+        for (int i = 0; i < 4; i++) naraRun[i] = FramePixel(nara, 32, 48, 4 + i, 0, 2);
+        for (int i = 0; i < 4; i++) naraRun[4 + i] = FramePixel(nara, 32, 48, i, 1, 2);
+        naraJump = FramePixel(nara, 32, 48, 4, 1, 2);
+        naraApex = FramePixel(nara, 32, 48, 5, 1, 2);
+        naraFall = FramePixel(nara, 32, 48, 6, 1, 2);
+        naraLand = FramePixel(nara, 32, 48, 7, 1, 2);
+        for (int i = 0; i < 4; i++) naraSpin[i] = FramePixel(nara, 32, 48, i, 2, 2);
+        for (int i = 0; i < 3; i++) naraAttackF[i] = FramePixel(nara, 32, 48, 4 + i, 2, 2);
+        naraDashF[0] = FramePixel(nara, 32, 48, 7, 2, 2);
+        naraDashF[1] = FramePixel(nara, 32, 48, 0, 3, 2);
+        naraDashF[2] = FramePixel(nara, 32, 48, 1, 3, 2);
+        naraCrouch = FramePixel(nara, 32, 48, 2, 3, 2);
+        naraHurt = FramePixel(nara, 32, 48, 3, 3, 2);
+        naraVictoryF[0] = FramePixel(nara, 32, 48, 4, 3, 2);
+        naraVictoryF[1] = FramePixel(nara, 32, 48, 5, 3, 2);
+        lumeBmp[0] = FramePixel(nara, 32, 48, 6, 3, 2);
+        lumeBmp[1] = FramePixel(nara, 32, 48, 7, 3, 2);
+        lumeBmp[2] = FramePixel(nara, 32, 48, 0, 4, 2);
+        lumeBmp[3] = FramePixel(nara, 32, 48, 1, 4, 2);
+        slashF[0] = FramePixel(nara, 32, 48, 2, 4, 2);
+        slashF[1] = FramePixel(nara, 32, 48, 3, 4, 2);
+        naraGlide = FramePixel(nara, 32, 48, 4, 4, 2);
+        naraDash = naraDashF[1]; naraAttack = naraAttackF[1]; naraVictory = naraVictoryF[0];
+        slashBmp = slashF[0];
 
         for (int area = 0; area < 5; area++)
         {
-            enemyGround[area, 0] = FramePixel(foes, 32, 32, 0, area, 2);
-            enemyGround[area, 1] = FramePixel(foes, 32, 32, 1, area, 2);
-            enemyFly[area, 0] = FramePixel(foes, 32, 32, 2, area, 2);
-            enemyFly[area, 1] = FramePixel(foes, 32, 32, 3, area, 2);
+            for (int i = 0; i < 4; i++) enemyGround[area, i] = FramePixel(foes, 32, 32, i, area, 2);
+            for (int i = 0; i < 4; i++) enemyFly[area, i] = FramePixel(foes, 32, 32, 4 + i, area, 2);
+            enemyAtkG[area] = FramePixel(foes, 32, 32, 8, area, 2);
+            enemyAtkF[area] = FramePixel(foes, 32, 32, 9, area, 2);
+            enemyHurt[area] = FramePixel(foes, 32, 32, 10, area, 2);
+            enemyDeath[area] = FramePixel(foes, 32, 32, 11, area, 2);
             propA[area] = FramePixel(props, 32, 48, 0, area, 2);
             propB[area] = FramePixel(props, 32, 48, 1, area, 2);
             benchBmp[area] = FramePixel(props, 32, 48, 2, area < 4 ? area : 0, 2);
@@ -316,6 +358,102 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         }
     }
 
+
+    // ---------- audio ----------
+    private static readonly string[] SfxNames =
+    {
+        "sfx-pulo","sfx-pulo-duplo","sfx-pouso","sfx-dash","sfx-ataque","sfx-acerto",
+        "sfx-dano","sfx-inimigo-morre","sfx-alerta","sfx-brasa","sfx-banco","sfx-ui",
+        "sfx-placa","sfx-porta","sfx-agua","sfx-lava","sfx-morte","sfx-vitoria",
+        "sfx-planar","sfx-passo-0","sfx-passo-1","sfx-passo-2","sfx-passo-3","sfx-passo-4"
+    };
+    private static readonly string[] MusicNames =
+        { "musica-bosque","musica-caverna","musica-canais","musica-forja","musica-torre" };
+
+    private void InitAudio()
+    {
+        try
+        {
+            var attrs = new AudioAttributes.Builder()!
+                .SetUsage(AudioUsageKind.Game)!
+                .SetContentType(AudioContentType.Sonification)!
+                .Build();
+            soundPool = new SoundPool.Builder()!
+                .SetMaxStreams(10)!
+                .SetAudioAttributes(attrs)!
+                .Build();
+            foreach (var name in SfxNames)
+            {
+                using var afd = context.Assets!.OpenFd(name + ".ogg");
+                if (afd != null) sfxIds[name] = soundPool!.Load(afd, 1);
+            }
+            audioReady = true;
+        }
+        catch { audioReady = false; }
+    }
+
+    private void PlaySfx(string name, float volume = 0.85f, float rate = 1f)
+    {
+        if (!soundOn || !audioReady || soundPool == null) return;
+        if (sfxIds.TryGetValue(name, out int id) && id != 0)
+        {
+            try { soundPool.Play(id, volume, volume, 1, 0, rate); } catch { }
+        }
+    }
+
+    private void PlayStep()
+    {
+        int area = RoomNow.Area;
+        PlaySfx(InWater() ? "sfx-passo-2" : "sfx-passo-" + area, 0.4f,
+            0.92f + (float)rng.NextDouble() * 0.16f);
+    }
+
+    private void StartMusic(int area)
+    {
+        if (!soundOn || area == musicArea && musicPlayer != null) { musicArea = area; return; }
+        musicArea = area;
+        try
+        {
+            musicPlayer?.Stop();
+            musicPlayer?.Release();
+            musicPlayer = new MediaPlayer();
+            using var afd = context.Assets!.OpenFd(MusicNames[area] + ".ogg");
+            if (afd == null) return;
+            musicPlayer.SetDataSource(afd.FileDescriptor, afd.StartOffset, afd.Length);
+            musicPlayer.Looping = true;
+            musicPlayer.SetVolume(0.5f, 0.5f);
+            musicPlayer.Prepare();
+            musicPlayer.Start();
+        }
+        catch { }
+    }
+
+    private void SetSoundOn(bool on)
+    {
+        soundOn = on;
+        Prefs().Edit()!.PutBoolean("sound", on).Apply();
+        if (!on)
+        {
+            try { musicPlayer?.Pause(); } catch { }
+            soundPool?.AutoPause();
+        }
+        else
+        {
+            int area = musicArea >= 0 ? musicArea : RoomNow.Area;
+            musicArea = -1;
+            StartMusic(area);
+            PlaySfx("sfx-ui");
+        }
+    }
+
+    public void ReleaseAudio()
+    {
+        try { musicPlayer?.Stop(); musicPlayer?.Release(); } catch { }
+        musicPlayer = null; musicArea = -1;
+        try { soundPool?.Release(); } catch { }
+        soundPool = null; audioReady = false;
+    }
+
     // ---------- mapa: salas conectadas estilo Hollow Knight ----------
     // Indices: 0 B1 Despertar, 1 B2 Coracao, 2 C1 Mina, 3 C2 Fornalha,
     // 4 A1 Aqueduto, 5 A2 Cisterna, 6 F1 Galeria, 7 F2 Bigorna, 8 T1 Torre
@@ -329,13 +467,13 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         b1.AddSign(7, 13, "Placa da Mestra",
             "“Nara, se você lê isto, a Noite ainda dura.\nPegue minha agulha. Siga Lume. Recolha as\nquatro Brasas e reacenda a Torre. — Mestra Sela”");
         b1.AddSign(20, 13, "Placa antiga",
-            "“Os Acendedores guardavam a luz com agulhas\nde cristal. Aperte o botão de ataque para\ndefender-se: as criaturas têm medo do escuro.”");
+            "“Toque PULAR duas vezes: Lume te ergue num\npulo duplo com giro. Ataque com a agulha de\ncristal — as criaturas têm medo do escuro.”");
         b1.Enemy(0, 26, 12);
         b1.Enemy(0, 34, 12);
         b1.AddDoor(39, 13, 1, 3, 15);
         rooms.Add(b1);
 
-        // BOSQUE 2 — Coracao do Bosque (Brasa 1: pulo duplo)
+        // BOSQUE 2 — Coracao do Bosque (Brasa 1: Asas de Lume/planar; pulo duplo e de inicio)
         var b2 = new Room("Coração do Bosque", 0, 44, 17);
         b2.Floor(1, 15, 32);
         b2.Fill(33, 11, 10, 6, 1);          // patamar alto: so com pulo duplo
@@ -347,9 +485,9 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         b2.Brasa(0, 21, 5);
         b2.Bench(3, 15);
         b2.AddSign(12, 15, "Placa de pedra",
-            "“Aqui caiu a primeira Brasa. As árvores de\nvidro ainda guardam a luz dela nas folhas.\nQuem a recolhe ganha as Asas de Lume.”");
+            "“Aqui caiu a primeira Brasa. Quem a recolhe\nganha as Asas de Lume: segure PULAR caindo\npara planar, e o pulo duplo fica mais alto.”");
         b2.AddSign(30, 15, "Placa rachada",
-            "“A leste, o túnel da mina. Acima do patamar,\no poço desce aos Canais — só desça com as\nAsas de Lume, ou não haverá volta.”");
+            "“A leste, o túnel da mina. Acima do patamar,\no poço desce aos Canais. Com as Asas de Lume\n(planando), a descida fica segura.”");
         b2.Enemy(0, 24, 14);
         b2.Enemy(1, 29, 9);
         b2.AddDoor(1, 15, 0, 37, 13);
@@ -527,7 +665,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         for (int i = 0; i < 4; i++) if ((brasaMask & (1 << i)) != 0) n++;
         return n;
     }
-    private bool HasDouble => (brasaMask & 1) != 0;
+    private bool HasWings => (brasaMask & 1) != 0; // Brasa 1: planar + pulo duplo mais alto (duplo ja e de inicio)
     private bool HasDash => (brasaMask & 2) != 0;
 
     // ---------- salas / transicao ----------
@@ -553,10 +691,14 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                 X = s.Tx * Tile + (Tile - w) / 2f,
                 Y = s.Kind == 1 ? s.Ty * Tile : (s.Ty + 1) * Tile - h,
                 Hp = s.Kind == 2 ? 6 : s.Kind == 1 ? 1 : 2,
-                Seed = rng.Next(1000)
+                Seed = rng.Next(1000),
+                HomeX = s.Tx * Tile + (Tile - w) / 2f,
+                HomeY = s.Kind == 1 ? s.Ty * Tile : (s.Ty + 1) * Tile - h
             });
         }
+        canDouble = true; canDashAir = true; doubleAnim = 0; dropTimer = 0;
         SnapCamera();
+        StartMusic(room.Area);
         if ((visitedMask & (1 << room.Area)) == 0)
         {
             visitedMask |= 1 << room.Area;
@@ -594,8 +736,18 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         surfaceW = width; surfaceH = height;
     }
     public void SurfaceDestroyed(ISurfaceHolder holder) => StopLoop();
-    public void ResumeGame() => StartLoop();
-    public void PauseGame() => StopLoop();
+    public void ResumeGame()
+    {
+        StartLoop();
+        if (soundOn && musicPlayer != null) { try { musicPlayer.Start(); } catch { } }
+        else if (soundOn) StartMusic(RoomNow.Area);
+    }
+    public void PauseGame()
+    {
+        StopLoop();
+        try { musicPlayer?.Pause(); } catch { }
+        soundPool?.AutoPause();
+    }
 
     private void StartLoop()
     {
@@ -660,6 +812,13 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     // ---------- update ----------
     private void Update(float dt)
     {
+        if (hitstop > 0)
+        {
+            hitstop -= dt;
+            UpdateParticles(dt * 0.25f);
+            return;
+        }
+        if (shake > 0) shake = Math.Max(0, shake - dt * 26f);
         time += dt;
         if (toastTime > 0) toastTime -= dt;
         if (areaTitleTime > 0) areaTitleTime -= dt;
@@ -670,12 +829,21 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         UpdatePlayer(dt);
         UpdateEnemies(dt);
         UpdateInteractions(dt);
-        // camera suave, presa a sala
+        // camera suave com lookahead + deadzone (sem enjoo), presa a sala
         var room = RoomNow;
-        float tx = px + PlayerW / 2 - ViewW / 2;
-        float ty = py + PlayerH / 2 - ViewH / 2 - 30;
-        camX += (tx - camX) * Math.Min(1f, dt * 7f);
-        camY += (ty - camY) * Math.Min(1f, dt * 7f);
+        float tx = px + PlayerW / 2 - ViewW / 2 + facing * 72f + vx * 0.12f;
+        float ty = py + PlayerH / 2 - ViewH / 2 - 30 + Clamp(vy * 0.09f, -70, 95);
+        float dxCam = tx - camX, dyCam = ty - camY;
+        if (Math.Abs(dxCam) > 34) camX += (dxCam - Math.Sign(dxCam) * 34) * Math.Min(1f, dt * 6.5f);
+        if (Math.Abs(dyCam) > 46) camY += (dyCam - Math.Sign(dyCam) * 46) * Math.Min(1f, dt * 5.5f);
+        // ambiente: borbulhas nos Canais, estalos na Forja
+        ambientTimer -= dt;
+        if (ambientTimer <= 0)
+        {
+            ambientTimer = 2.4f + (float)rng.NextDouble() * 3.2f;
+            if (room.Area == 2) PlaySfx("sfx-agua", 0.16f, 0.7f);
+            else if (room.Area == 3) PlaySfx("sfx-lava", 0.15f, 0.8f);
+        }
         camX = Clamp(camX, 0, Math.Max(0, room.W * Tile - ViewW));
         camY = Clamp(camY, 0, Math.Max(0, room.H * Tile - ViewH));
         if (room.W * Tile < ViewW) camX = (room.W * Tile - ViewW) / 2;
@@ -722,18 +890,28 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         if (dashCd > 0) dashCd -= dt;
         if (attackCd > 0) attackCd -= dt;
         if (attackTime > 0) attackTime -= dt;
+        if (attackBuffer > 0) attackBuffer -= dt;
         if (hurtTime > 0) hurtTime -= dt;
         if (invuln > 0) invuln -= dt;
         if (benchCd > 0) benchCd -= dt;
+        if (doubleAnim > 0) doubleAnim -= dt;
+        if (landTime > 0) landTime -= dt;
+        if (dropTimer > 0) dropTimer -= dt;
+        if (glideSndCd > 0) glideSndCd -= dt;
+        if (attackBuffer > 0 && attackCd <= 0) { attackBuffer = 0; DoAttack(); }
 
         bool water = InWater();
+        if (water && !wasInWater && vy > 260) { PlaySfx("sfx-agua", 0.7f); Burst(px + PlayerW / 2, py + PlayerH - 10, 10, 0x6FD3E8, 150); }
+        wasInWater = water;
         int input = (btnRight || keyRight ? 1 : 0) - (btnLeft || keyLeft ? 1 : 0);
         if (input != 0 && dashTime <= 0) facing = input;
+        jumpHeld = touchMap.ContainsValue(Btn.Jump) || keyJump;
 
+        gliding = false;
         if (dashTime > 0)
         {
             dashTime -= dt;
-            vx = facing * 960f;
+            vx = facing * 980f;
             vy = water ? vy * 0.6f : 0;
             SpawnParticle(px + PlayerW / 2, py + PlayerH / 2,
                 -facing * 60, (float)(rng.NextDouble() - 0.5) * 40, 0.35f, 5f, 0x9FE8FF);
@@ -741,55 +919,116 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         else
         {
             float target = input * MoveSpeed * (water ? 0.62f : 1f);
-            float accel = grounded ? 14f : 9f;
-            vx += (target - vx) * Math.Min(1f, dt * accel);
-            vy += Gravity * (water ? 0.22f : 1f) * dt;
-            float fallCap = water ? 260f : 1150f;
+            // virada responsiva: freia forte ao inverter, acelera suave ao sair
+            float rate = grounded
+                ? (input == 0 ? 16f : (Math.Sign(vx) != 0 && Math.Sign(vx) != input ? 26f : 13f))
+                : (input == 0 ? 4.5f : 10f);
+            vx += (target - vx) * Math.Min(1f, dt * rate);
+            // gravidade de apice (flutua no topo) e de queda (desce firme)
+            float g = Gravity;
+            if (!water)
+            {
+                if (Math.Abs(vy) < 190f) g *= 0.68f;
+                else if (vy > 0) g *= 1.28f;
+            }
+            vy += g * (water ? 0.22f : 1f) * dt;
+            float fallCap = water ? 260f : 1180f;
+            // planar com as Asas de Lume: segurar PULAR caindo
+            if (HasWings && jumpHeld && !grounded && vy > 130f && !water)
+            {
+                gliding = true;
+                vy = Math.Min(vy, 150f);
+                if (glideSndCd <= 0) { glideSndCd = 0.65f; PlaySfx("sfx-planar", 0.35f); }
+                if (rng.NextDouble() < dt * 22)
+                    SpawnParticle(px + PlayerW / 2 - facing * 30, py + 16,
+                        -facing * 90, 40, 0.4f, 4f, 0xFFD98A);
+            }
             if (vy > fallCap) vy = fallCap;
             if (water) vy *= 1f - Math.Min(0.9f, dt * 2.2f);
         }
+        if (vy > fallPeak) fallPeak = vy;
 
         if (jumpBuffer > 0 && fadePhase == 0)
         {
             if (water)
             {
-                vy = -540f; // impulso de mare (nado simplificado)
+                vy = -540f;
                 jumpBuffer = 0;
+                PlaySfx("sfx-agua", 0.5f, 1.25f);
                 Burst(px + PlayerW / 2, py + PlayerH, 6, 0x6FD3E8, 130);
             }
             else if (grounded || coyote > 0)
             {
                 vy = -JumpVel;
-                grounded = false; coyote = 0; jumpBuffer = 0;
+                grounded = false; coyote = 0; jumpBuffer = 0; onPlatform = false;
+                PlaySfx("sfx-pulo", 0.8f);
                 Burst(px + PlayerW / 2, py + PlayerH, 5, 0xCFFFE8, 90);
             }
-            else if (HasDouble && canDouble)
+            else if (canDouble)
             {
-                vy = -JumpVel * 0.92f;
+                // pulo duplo desde o inicio; Brasa 1 deixa ele mais alto
+                vy = -JumpVel * (HasWings ? 1.0f : 0.94f);
                 canDouble = false; jumpBuffer = 0;
-                Burst(lumeX, lumeY, 10, 0xFFD98A, 170);
+                doubleAnim = 0.38f;
+                PlaySfx("sfx-pulo-duplo", 0.9f);
+                // anel da Lume sob os pes
+                for (int i = 0; i < 14; i++)
+                {
+                    double a = i / 14.0 * Math.PI * 2;
+                    SpawnParticle(px + PlayerW / 2 + (float)Math.Cos(a) * 30,
+                        py + PlayerH - 4 + (float)Math.Sin(a) * 8,
+                        (float)Math.Cos(a) * 150, 30, 0.42f, 4.5f, 0xFFD98A);
+                }
+                Burst(lumeX, lumeY, 8, 0xFFD98A, 170);
             }
         }
 
+        float impact = fallPeak;
+        wasGrounded = grounded;
         MoveAndCollide(dt);
         if (grounded)
         {
-            coyote = 0.1f;
+            coyote = 0.13f;
             canDouble = true;
             canDashAir = true;
+            if (!wasGrounded)
+            {
+                landTime = impact > 760 ? 0.22f : 0.14f;
+                PlaySfx(InWater() ? "sfx-agua" : "sfx-pouso",
+                    Clamp(0.3f + impact / 1600f, 0.3f, 0.95f));
+                Burst(px + PlayerW / 2, py + PlayerH, impact > 760 ? 10 : 5,
+                    AreaColors[RoomNow.Area, 2], 110);
+                if (impact > 980) shake = Math.Max(shake, 3.5f);
+            }
+            fallPeak = 0;
             if (!TouchingHazard())
             {
                 safeX = px; safeY = py; safeRoom = roomIndex;
             }
         }
-        if (Math.Abs(vx) > 30 && grounded) runAnim += dt * Math.Abs(vx) / 46f;
+        if (Math.Abs(vx) > 30 && grounded)
+        {
+            runAnim += dt * Math.Abs(vx) / 40f;
+            stepTimer -= dt * Math.Abs(vx);
+            if (stepTimer <= 0) { stepTimer = 118f; PlayStep(); }
+        }
 
-        // perigos
         if (TouchingHazard() && invuln <= 0)
         {
             Hurt(1, px + PlayerW / 2 < safeX ? 1 : -1);
             if (hp > 0 && safeRoom == roomIndex) { px = safeX; py = safeY; vx = 0; vy = 0; }
         }
+    }
+
+    // Descer de plataforma flutuante (botao v / S / seta baixo)
+    private void TryDrop()
+    {
+        if (state != State.Playing || !grounded || !onPlatform) return;
+        dropTimer = 0.28f;
+        grounded = false; onPlatform = false; coyote = 0;
+        py += 6f;
+        vy = Math.Max(vy, 90f);
+        PlaySfx("sfx-ui", 0.35f, 0.7f);
     }
 
     private bool TouchingHazard()
@@ -806,12 +1045,21 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         return false;
     }
 
+    // Colisao varrida (swept). Plataformas (tile 2) sao one-way robustas:
+    // - pouso detectado varrendo todo o caminho dos pes neste passo
+    //   (queda rapida nao atravessa);
+    // - tolerancia de borda de 16px: quem chega lateralmente ou no apice
+    //   do pulo com os pes um pouco abaixo do topo ainda pousa
+    //   (antes: prevBottom <= topo+1 fazia atravessar nesses casos);
+    // - snap de chao de 12px ao andar sobre a plataforma (sem flicker
+    //   de grounded nas bordas/juncoes);
+    // - pular de baixo atravessa e pousa ao cair; botao v desce.
     private void MoveAndCollide(float dt)
     {
         var room = RoomNow;
-        // X
+        // X (so solidos bloqueiam; plataforma nunca bloqueia de lado)
         px += vx * dt;
-        int y0 = (int)Math.Floor(py / Tile), y1 = (int)Math.Floor((py + PlayerH - 1) / Tile);
+        int y0 = (int)Math.Floor((py + 2) / Tile), y1 = (int)Math.Floor((py + PlayerH - 2) / Tile);
         if (vx > 0)
         {
             int tx = (int)Math.Floor((px + PlayerW) / Tile);
@@ -824,31 +1072,57 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
             for (int y = y0; y <= y1; y++)
                 if (TileAt(room, tx, y) == 1) { px = (tx + 1) * Tile + 0.01f; vx = 0; break; }
         }
-        // Y
+        // Y varrido
         float prevBottom = py + PlayerH;
+        float prevTop = py;
         py += vy * dt;
+        float newBottom = py + PlayerH;
         grounded = false;
-        int x0 = (int)Math.Floor((px + 2) / Tile), x1 = (int)Math.Floor((px + PlayerW - 2) / Tile);
+        onPlatform = false;
+        int x0 = (int)Math.Floor((px + 1) / Tile), x1 = (int)Math.Floor((px + PlayerW - 1) / Tile);
         if (vy >= 0)
         {
-            int ty = (int)Math.Floor((py + PlayerH) / Tile);
-            for (int x = x0; x <= x1; x++)
+            // suporte continuo: ja estava no chao e anda sobre ele
+            float snap = wasGrounded ? 12f : 0f;
+            float bestTop = float.MaxValue;
+            bool bestPlat = false;
+            int tyFrom = (int)Math.Floor((prevBottom - 16f) / Tile);
+            int tyTo = (int)Math.Floor((newBottom + snap) / Tile);
+            for (int ty = tyFrom; ty <= tyTo; ty++)
             {
-                byte t = TileAt(room, x, ty);
-                if (t == 1 || (t == 2 && prevBottom <= ty * Tile + 1))
+                float top = ty * Tile;
+                if (top < prevBottom - 16f || top > newBottom + snap) continue;
+                for (int x = x0; x <= x1; x++)
                 {
-                    py = ty * Tile - PlayerH;
-                    vy = 0;
-                    grounded = true;
-                    break;
+                    byte t = TileAt(room, x, ty);
+                    bool solid = t == 1;
+                    bool plat = t == 2 && dropTimer <= 0;
+                    if ((solid || plat) && top < bestTop)
+                    {
+                        bestTop = top;
+                        bestPlat = plat && !solid;
+                    }
                 }
+            }
+            if (bestTop != float.MaxValue)
+            {
+                py = bestTop - PlayerH;
+                vy = 0;
+                grounded = true;
+                onPlatform = bestPlat;
             }
         }
         else
         {
             int ty = (int)Math.Floor(py / Tile);
-            for (int x = x0; x <= x1; x++)
-                if (TileAt(room, x, ty) == 1) { py = (ty + 1) * Tile + 0.01f; vy = 0; break; }
+            int tyPrev = (int)Math.Floor(prevTop / Tile);
+            for (int row = ty; row <= tyPrev; row++)
+            {
+                bool hit = false;
+                for (int x = x0; x <= x1; x++)
+                    if (TileAt(room, x, row) == 1) { hit = true; break; }
+                if (hit) { py = (row + 1) * Tile + 0.01f; vy = 0; break; }
+            }
         }
     }
 
@@ -858,6 +1132,8 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         hp -= dmg;
         hurtTime = 0.35f;
         invuln = 1.1f;
+        shake = Math.Max(shake, 5f);
+        PlaySfx("sfx-dano", 0.9f);
         vx = knockDir * 300f;
         vy = -360f;
         Burst(px + PlayerW / 2, py + PlayerH / 2, 10, 0xFF8A7A, 200);
@@ -866,6 +1142,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
 
     private void Die()
     {
+        PlaySfx("sfx-morte", 0.9f);
         hp = 5;
         toast = "A escuridão te devolve ao banco...";
         toastTime = 2.6f;
@@ -875,28 +1152,55 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
 
     private void TryAttack()
     {
-        if (state != State.Playing || attackCd > 0) return;
-        attackCd = 0.36f;
-        attackTime = 0.2f;
-        float hx = facing > 0 ? px + PlayerW - 6 : px - 78;
-        float hy = py + 8;
+        // buffer: apertar um pouco antes do fim do cooldown ainda ataca
+        if (state != State.Playing) return;
+        attackBuffer = 0.18f;
+    }
+
+    private void DoAttack()
+    {
+        attackCd = 0.34f;
+        attackTime = 0.24f;
+        comboStep = (comboStep + 1) % 3;
+        PlaySfx("sfx-ataque", 0.75f, comboStep == 2 ? 0.82f : 1f + comboStep * 0.07f);
+        if (!grounded) vy = Math.Min(vy, 60f); // ataque aereo segura a queda um instante
+        float hx = facing > 0 ? px + PlayerW - 6 : px - 82;
+        float hy = py + 4;
+        bool hitAny = false;
         foreach (var e in enemies)
         {
-            if (e.Dead) continue;
-            if (hx < e.X + e.W && hx + 84 > e.X && hy < e.Y + e.H && hy + 88 > e.Y)
+            if (e.Dead || e.AiState == 5) continue;
+            if (hx < e.X + e.W && hx + 88 > e.X && hy < e.Y + e.H && hy + 92 > e.Y)
             {
+                hitAny = true;
                 e.Hp--;
-                e.Flash = 0.15f;
-                e.Vx = facing * (e.Kind == 2 ? 90 : 320);
-                if (e.Kind == 1) e.Vy = -140;
+                e.Flash = 0.16f;
+                float kb = comboStep == 2 ? 1.7f : 1f;
+                e.Vx = facing * (e.Kind == 2 ? 110 : 340) * kb;
+                if (e.Kind == 1) e.Vy = -170;
+                e.AiState = 4; // atordoado (stagger)
+                e.AiTime = e.Kind == 2 ? 0.16f : 0.3f;
                 Burst(e.X + e.W / 2, e.Y + e.H / 2, 8, 0xFFE9A8, 210);
                 if (e.Hp <= 0)
                 {
-                    e.Dead = true;
+                    e.AiState = 5;
+                    e.DeathTime = 0.45f;
+                    hitstop = Math.Max(hitstop, 0.045f);
+                    shake = Math.Max(shake, 3f);
+                    PlaySfx("sfx-inimigo-morre", 0.85f);
                     Burst(e.X + e.W / 2, e.Y + e.H / 2, 22, AreaColors[RoomNow.Area, 2], 280);
+                }
+                else PlaySfx("sfx-acerto", 0.85f);
+                // pogo: acertar de cima devolve o pulo (e o pulo duplo)
+                if (!grounded && py + PlayerH < e.Y + e.H * 0.6f)
+                {
+                    vy = -640f;
+                    canDouble = true;
+                    canDashAir = true;
                 }
             }
         }
+        if (hitAny) hitstop = Math.Max(hitstop, 0.028f);
     }
 
     private void TryDash()
@@ -906,7 +1210,8 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         dashTime = 0.16f;
         dashCd = 0.55f;
         if (!grounded) canDashAir = false;
-        invuln = Math.Max(invuln, 0.2f);
+        invuln = Math.Max(invuln, 0.22f); // i-frames curtos do dash
+        PlaySfx("sfx-dash", 0.8f);
     }
 
     private void UpdateEnemies(float dt)
@@ -918,47 +1223,130 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
             if (e.Dead) continue;
             if (e.Flash > 0) e.Flash -= dt;
             if (e.TouchCd > 0) e.TouchCd -= dt;
+            e.AnimT += dt;
             float ecx = e.X + e.W / 2, ecy = e.Y + e.H / 2;
+            float distP = (float)Math.Sqrt((pcx - ecx) * (pcx - ecx) + (pcy - ecy) * (pcy - ecy));
+
+            if (e.AiState == 5) // morrendo: animacao de morte antes de sumir
+            {
+                e.DeathTime -= dt;
+                if (e.DeathTime <= 0) e.Dead = true;
+                continue;
+            }
+            if (e.AiTime > 0) e.AiTime -= dt;
+            else if (e.AiState == 4 || e.AiState == 3) e.AiState = 0;
+
             if (e.Kind == 1)
             {
-                float dx = pcx - ecx, dy = pcy - ecy;
-                float dist = (float)Math.Sqrt(dx * dx + dy * dy);
-                float sp = dist < 6 * Tile ? 150f : 55f;
-                float txv = dist > 10 ? dx / dist * sp : 0;
-                float tyv = (dist > 10 ? dy / dist * sp : 0)
-                            + (float)Math.Sin(time * 3 + e.Seed) * 46;
-                e.Vx += (txv - e.Vx) * Math.Min(1f, dt * 2.4f);
-                e.Vy += (tyv - e.Vy) * Math.Min(1f, dt * 2.4f);
-                e.X += e.Vx * dt;
-                e.Y += e.Vy * dt;
-                if (SolidAt(room, e.X + e.W / 2, e.Y + e.H / 2)) { e.X -= e.Vx * dt; e.Y -= e.Vy * dt; }
-                e.Dir = e.Vx >= 0 ? 1 : -1;
+                // voador: ronda a casa, alerta com telegrafo, mergulha, recupera
+                if (e.AiState == 0 && distP < 5.2f * Tile && fadePhase == 0)
+                {
+                    e.AiState = 1; e.AiTime = 0.42f;
+                    PlaySfx("sfx-alerta", 0.4f, 1.15f);
+                }
+                float txv = 0, tyv = 0;
+                if (e.AiState == 1)
+                {
+                    e.Vx *= 0.86f; e.Vy *= 0.86f;
+                    e.Dir = pcx >= ecx ? 1 : -1;
+                    if (e.AiTime <= 0)
+                    {
+                        float d = Math.Max(1f, distP);
+                        e.DiveVx = (pcx - ecx) / d * 430f;
+                        e.DiveVy = (pcy - ecy) / d * 430f;
+                        e.AiState = 2; e.AiTime = 0.42f;
+                        PlaySfx("sfx-dash", 0.3f, 1.5f);
+                    }
+                }
+                else if (e.AiState == 2)
+                {
+                    e.Vx = e.DiveVx; e.Vy = e.DiveVy;
+                    if (e.AiTime <= 0) { e.AiState = 3; e.AiTime = 0.8f; }
+                }
+                else if (e.AiState == 4)
+                {
+                    e.Vy += Gravity * 0.5f * dt;
+                }
+                else
+                {
+                    float hx = e.HomeX + e.W / 2 + (float)Math.Sin(time * 0.7 + e.Seed) * 1.6f * Tile;
+                    float hy = e.HomeY + e.H / 2 + (float)Math.Sin(time * 1.7 + e.Seed) * 22;
+                    txv = Clamp((hx - ecx) * 1.6f, -95, 95);
+                    tyv = Clamp((hy - ecy) * 1.6f, -80, 80)
+                          + (float)Math.Sin(time * 6 + e.Seed) * 40;
+                    e.Vx += (txv - e.Vx) * Math.Min(1f, dt * 2.6f);
+                    e.Vy += (tyv - e.Vy) * Math.Min(1f, dt * 2.6f);
+                }
+                float nx = e.X + e.Vx * dt, ny = e.Y + e.Vy * dt;
+                if (!SolidAt(room, nx + e.W / 2, ny + e.H / 2)) { e.X = nx; e.Y = ny; }
+                else if (e.AiState == 2) { e.AiState = 3; e.AiTime = 0.7f; e.Vx = -e.Vx * 0.4f; e.Vy = -120; }
+                else { e.X -= e.Vx * dt * 0.5f; e.Y -= e.Vy * dt * 0.5f; }
+                if (Math.Abs(e.Vx) > 8) e.Dir = e.Vx >= 0 ? 1 : -1;
             }
             else
             {
+                // terrestre: patrulha, alerta (para e encara), investida, recupera
+                bool sameLevel = Math.Abs((py + PlayerH) - (e.Y + e.H)) < 1.6f * Tile;
+                if (e.AiState == 0 && sameLevel && distP < 4.6f * Tile && fadePhase == 0)
+                {
+                    e.AiState = 1; e.AiTime = 0.45f;
+                    e.Dir = pcx >= ecx ? 1 : -1;
+                    PlaySfx("sfx-alerta", 0.38f);
+                }
                 float speed = e.Kind == 2 ? 52f : 88f;
-                float want = e.Dir * speed;
-                e.Vx += (want - e.Vx) * Math.Min(1f, dt * 6f);
+                float want;
+                if (e.AiState == 1)
+                {
+                    want = 0;
+                    if (e.AiTime <= 0) { e.AiState = 2; e.AiTime = e.Kind == 2 ? 0.85f : 0.62f; }
+                }
+                else if (e.AiState == 2)
+                {
+                    want = e.Dir * (e.Kind == 2 ? 185f : 265f);
+                    if (e.AiTime <= 0) { e.AiState = 3; e.AiTime = 0.75f; }
+                }
+                else if (e.AiState == 4) want = e.Vx; // knockback livre
+                else if (e.AiState == 3) want = 0;
+                else want = e.Dir * speed;
+                if (e.AiState != 4)
+                    e.Vx += (want - e.Vx) * Math.Min(1f, dt * (e.AiState == 2 ? 10f : 6f));
+                else
+                    e.Vx *= Math.Max(0f, 1f - dt * 5f);
                 e.Vy += Gravity * dt;
-                if (e.Vy > 900) e.Vy = 900;
+                if (e.Vy > 1050) e.Vy = 1050;
                 float nx = e.X + e.Vx * dt;
                 float aheadX = e.Dir > 0 ? nx + e.W + 2 : nx - 2;
                 bool wall = SolidAt(room, aheadX, e.Y + e.H - 8);
                 bool edge = !SolidAt(room, aheadX, e.Y + e.H + 6)
-                            && TileAt(room, (int)(aheadX / Tile), (int)((e.Y + e.H + 6) / Tile)) != 2;
-                if (wall || edge) { e.Dir = -e.Dir; e.Vx = 0; }
-                else e.X = nx;
+                            && TileAt(room, (int)Math.Floor(aheadX / Tile),
+                                      (int)Math.Floor((e.Y + e.H + 6) / Tile)) != 2;
+                if ((wall || edge) && e.AiState == 0) { e.Dir = -e.Dir; e.Vx = 0; }
+                else if (wall && e.AiState == 2) { e.AiState = 3; e.AiTime = 0.8f; e.Vx = 0; }
+                else if (!wall) e.X = nx;
+                // Y varrido com plataforma one-way (mesma regra da Nara)
+                float prevBottom = e.Y + e.H;
                 e.Y += e.Vy * dt;
-                int ty = (int)Math.Floor((e.Y + e.H) / Tile);
-                int ex0 = (int)Math.Floor((e.X + 3) / Tile), ex1 = (int)Math.Floor((e.X + e.W - 3) / Tile);
-                for (int x = ex0; x <= ex1; x++)
+                if (e.Vy >= 0)
                 {
-                    byte t = TileAt(room, x, ty);
-                    if (t == 1 || t == 2) { e.Y = ty * Tile - e.H; e.Vy = 0; break; }
+                    int tyFrom = (int)Math.Floor((prevBottom - 10f) / Tile);
+                    int tyTo = (int)Math.Floor((e.Y + e.H) / Tile);
+                    int ex0 = (int)Math.Floor((e.X + 3) / Tile), ex1 = (int)Math.Floor((e.X + e.W - 3) / Tile);
+                    float best = float.MaxValue;
+                    for (int ty = tyFrom; ty <= tyTo; ty++)
+                    {
+                        float top = ty * Tile;
+                        if (top < prevBottom - 10f || top > e.Y + e.H) continue;
+                        for (int x = ex0; x <= ex1; x++)
+                        {
+                            byte t = TileAt(room, x, ty);
+                            if ((t == 1 || t == 2) && top < best) best = top;
+                        }
+                    }
+                    if (best != float.MaxValue) { e.Y = best - e.H; e.Vy = 0; }
                 }
             }
-            // contato
-            if (e.TouchCd <= 0 && invuln <= 0
+            // contato (nao machuca morrendo/atordoado)
+            if (e.TouchCd <= 0 && invuln <= 0 && e.AiState != 4
                 && px + 6 < e.X + e.W && px + PlayerW - 6 > e.X
                 && py + 8 < e.Y + e.H && py + PlayerH > e.Y)
             {
@@ -977,6 +1365,8 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         foreach (var s in room.Signs)
             if (Math.Abs(pcx - s.X) < 1.4f * Tile && Math.Abs(py + PlayerH - s.Y) < 1.6f * Tile)
                 nearSign = s;
+        if (nearSign != null && prevNearSign == null) PlaySfx("sfx-placa", 0.55f);
+        prevNearSign = nearSign;
         // banco: cura + salva
         foreach (var (bx, by) in room.Benches)
         {
@@ -991,6 +1381,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                 Save();
                 if (changed)
                 {
+                    PlaySfx("sfx-banco", 0.85f);
                     toast = "Banco de descanso — vida restaurada e progresso salvo.";
                     toastTime = 2.4f;
                     Burst(bx, by - 40, 12, 0x9FE8C8, 140);
@@ -1005,6 +1396,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
             {
                 brasaMask |= 1 << room.BrasaId;
                 abilityShown = room.BrasaId;
+                PlaySfx("sfx-brasa", 0.95f);
                 hp = 5;
                 Save();
                 Burst(bx, by, 34, 0xFFD98A, 320);
@@ -1017,6 +1409,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         {
             won = true;
             Save();
+            PlaySfx("sfx-vitoria", 0.95f);
             state = State.Victory;
         }
         // portas
@@ -1035,6 +1428,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                     }
                     pendingDoor = d;
                     fadePhase = 1;
+                    PlaySfx("sfx-porta", 0.6f);
                     break;
                 }
             }
@@ -1132,7 +1526,9 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         }
 
         canvas.Save();
-        canvas.Translate(-camX, -camY);
+        float shX = shake > 0 ? (float)(rng.NextDouble() - 0.5) * 2 * shake : 0;
+        float shY = shake > 0 ? (float)(rng.NextDouble() - 0.5) * 2 * shake : 0;
+        canvas.Translate(-camX + shX, -camY + shY);
         DrawProps(canvas, room);
         DrawTiles(canvas, room);
         DrawFixtures(canvas, room);
@@ -1315,25 +1711,40 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         foreach (var e in enemies)
         {
             if (e.Dead) continue;
-            int eframe = (int)(time * 5f + e.Seed) % 2;
-            var bmp = e.Kind == 1 ? enemyFly[room.Area, eframe] : enemyGround[room.Area, eframe];
+            int area = room.Area;
+            Bitmap? bmp;
+            if (e.AiState == 5) bmp = enemyDeath[area];
+            else if (e.Flash > 0 && e.AiState == 4) bmp = enemyHurt[area];
+            else if (e.AiState == 1 || e.AiState == 2)
+                bmp = e.Kind == 1 ? enemyAtkF[area] : enemyAtkG[area];
+            else if (e.Kind == 1)
+                bmp = enemyFly[area, (int)(e.AnimT * (e.AiState == 3 ? 6f : 10f) + e.Seed) % 4];
+            else
+            {
+                float rate = e.AiState == 2 ? 13f : 7f;
+                bmp = enemyGround[area, (int)(e.AnimT * rate + e.Seed) % 4];
+            }
             paint.Color = Color.Argb(90, 0, 0, 0);
             rect.Set(e.X + 4, e.Y + e.H - 7, e.X + e.W - 4, e.Y + e.H + 3);
             canvas.DrawOval(rect, paint);
-            float bob = e.Kind == 1 ? (float)Math.Sin(time * 6 + e.Seed) * 4 : 0;
+            float bob = e.Kind == 1 && e.AiState != 2 ? (float)Math.Sin(time * 6 + e.Seed) * 4 : 0;
+            // telegrafo do alerta: tremida + "!" antes do ataque
+            float jx = e.AiState == 1 ? (float)(rng.NextDouble() - 0.5) * 5f : 0;
             if (bmp != null)
             {
-                if (e.Flash > 0) bmpPaint.SetColorFilter(new PorterDuffColorFilter(
-                    Color.Argb(200, 255, 255, 255), PorterDuff.Mode.SrcAtop!));
-                if (e.Kind == 2) DrawBmpFeetSize(canvas, bmp, e.X + e.W / 2, e.Y + e.H + bob, 2 * Tile, 2 * Tile);
-                else DrawBmpFeet(canvas, bmp, e.X + e.W / 2, e.Y + e.H + bob, e.Dir);
-                bmpPaint.SetColorFilter(null);
+                int alpha = e.AiState == 5
+                    ? (int)(Clamp(e.DeathTime / 0.45f, 0, 1) * 255) : 255;
+                if (e.Kind == 2) DrawBmpFeetSize(canvas, bmp, e.X + e.W / 2 + jx, e.Y + e.H + bob, 2 * Tile, 2 * Tile);
+                else DrawBmpFeet(canvas, bmp, e.X + e.W / 2 + jx, e.Y + e.H + bob, e.Dir, alpha);
             }
             else
             {
                 paint.Color = Color.Argb(255, 200, 80, 80);
                 canvas.DrawRect(e.X, e.Y, e.X + e.W, e.Y + e.H, paint);
             }
+            if (e.AiState == 1)
+                DrawText(canvas, "!", e.X + e.W / 2, e.Y - 14, 40,
+                    Color.Argb(255, 255, 92, 64), Paint.Align.Center, true);
         }
     }
 
@@ -1346,22 +1757,37 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         canvas.DrawOval(rect, paint);
         Bitmap? bmp;
         if (hurtTime > 0) bmp = naraHurt;
-        else if (attackTime > 0) bmp = naraAttack;
-        else if (dashTime > 0) bmp = naraDash;
-        else if (!grounded) bmp = vy < 0 ? naraJump : naraFall;
-        else if (Math.Abs(vx) > 30) bmp = naraRun[(int)runAnim % 6];
-        else bmp = naraIdle[(int)(time * 2.2) % 4];
-        if (dashTime > 0 && naraDash != null)
+        else if (doubleAnim > 0)
+            bmp = naraSpin[Math.Min(3, (int)((0.38f - doubleAnim) / 0.38f * 4))];
+        else if (attackTime > 0)
+            bmp = naraAttackF[attackTime > 0.17f ? 0 : attackTime > 0.07f ? 1 : 2];
+        else if (dashTime > 0)
+            bmp = naraDashF[dashTime > 0.11f ? 0 : dashTime > 0.05f ? 1 : 2];
+        else if (!grounded)
+            bmp = gliding ? naraGlide
+                : vy < -190 ? naraJump : vy > 230 ? naraFall : naraApex;
+        else if (landTime > 0 && Math.Abs(vx) < 190) bmp = naraLand;
+        else if (touchMap.ContainsValue(Btn.Down) && Math.Abs(vx) < 60) bmp = naraCrouch;
+        else if (Math.Abs(vx) > 30) bmp = naraRun[(int)runAnim % 8];
+        else bmp = naraIdle[(int)(time * 2.6) % 4];
+        if (dashTime > 0 && naraDashF[1] != null)
         {
             for (int i = 3; i >= 1; i--)
-                DrawBmpFeet(canvas, naraDash, px + PlayerW / 2 - facing * i * 26,
+                DrawBmpFeet(canvas, naraDashF[1]!, px + PlayerW / 2 - facing * i * 26,
                     py + PlayerH, facing, 52 + (3 - i) * 42);
+        }
+        // indicador do pulo duplo: ponto dourado = disponivel
+        if (!grounded && canDouble)
+        {
+            paint.Color = Color.Argb(220, 255, 217, 138);
+            canvas.DrawCircle(px + PlayerW / 2, py - 14 + (float)Math.Sin(time * 6) * 3, 5.5f, paint);
         }
         if (bmp != null)
             DrawBmpFeet(canvas, bmp, px + PlayerW / 2, py + PlayerH, facing);
         bmpPaint.Alpha = 255;
         // arco de corte da agulha (sprite pixel)
-        if (attackTime > 0 && slashBmp != null)
+        var slashNow = slashF[comboStep % 2];
+        if (attackTime > 0 && slashNow != null)
         {
             float cx = px + PlayerW / 2 + facing * 44;
             bmpPaint.Alpha = (int)(Clamp(attackTime / 0.22f, 0, 1) * 255);
@@ -1371,7 +1797,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                 canvas.Scale(-1, 1, cx, py + PlayerH / 2);
             }
             rect.Set(cx - 42, py - 8, cx + 42, py + PlayerH + 16);
-            canvas.DrawBitmap(slashBmp, null, rect, bmpPaint);
+            canvas.DrawBitmap(slashNow, null, rect, bmpPaint);
             if (facing < 0) canvas.Restore();
             bmpPaint.Alpha = 255;
         }
@@ -1387,7 +1813,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
             canvas.DrawBitmap(glowBmp, null, rect, bmpPaint);
             bmpPaint.Alpha = 255;
         }
-        var moth = lumeBmp[(int)(time * 11) % 2];
+        var moth = lumeBmp[(int)(time * (gliding ? 18 : 11)) % 4];
         if (moth != null)
         {
             float bob = (float)Math.Sin(time * 7) * 3;
@@ -1486,6 +1912,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         Btn.Jump => (ViewW - 104, ViewH - 104, 66),
         Btn.Attack => (ViewW - 252, ViewH - 88, 56),
         Btn.Dash => (ViewW - 168, ViewH - 216, 52),
+        Btn.Down => (172, ViewH - 216, 46),
         Btn.Pause => (ViewW - 48, 42, 34),
         _ => (0, 0, 0)
     };
@@ -1495,9 +1922,23 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         if (state != State.Playing) return;
         DrawBtn(canvas, Btn.Left, "◀");
         DrawBtn(canvas, Btn.Right, "▶");
+        DrawBtn(canvas, Btn.Down, "▼");
         DrawBtn(canvas, Btn.Jump, "PULAR");
         DrawBtn(canvas, Btn.Attack, "⚔");
-        if (HasDash) DrawBtn(canvas, Btn.Dash, "DASH");
+        if (HasDash)
+        {
+            DrawBtn(canvas, Btn.Dash, "DASH");
+            if (dashCd > 0) // anel de cooldown do dash
+            {
+                var (dcx, dcy, dr) = ButtonGeom(Btn.Dash);
+                paint.SetStyle(Paint.Style.Stroke);
+                paint.Color = Color.Argb(200, 255, 217, 138);
+                paint.StrokeWidth = 5f;
+                rect.Set(dcx - dr + 4, dcy - dr + 4, dcx + dr - 4, dcy + dr - 4);
+                canvas.DrawArc(rect, -90, 360f * (1f - dashCd / 0.55f), false, paint);
+                paint.SetStyle(Paint.Style.Fill);
+            }
+        }
         DrawBtn(canvas, Btn.Pause, "II");
     }
 
@@ -1540,18 +1981,20 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         }
         paint.Color = Color.Argb(110, 0, 0, 0);
         canvas.DrawRect(0, 0, ViewW, ViewH, paint);
-        if (naraVictory != null)
-            DrawBmpFeetSize(canvas, naraVictory, ViewW / 2 + 330, 560, 192, 288);
+        var titleNara = naraIdle[(int)(time * 2.6) % 4];
+        if (titleNara != null)
+            DrawBmpFeetSize(canvas, titleNara, ViewW / 2 + 330, 560, 192, 288);
         DrawText(canvas, "LUMENFALL", ViewW / 2 - 90, 238, 104,
             Color.Argb(255, 255, 240, 205), Paint.Align.Center, true);
         DrawText(canvas, "explore. lute. acenda a luz.", ViewW / 2 - 90, 292, 31,
             Color.Argb(255, 159, 232, 200), Paint.Align.Center, false);
         DrawMenuBtn(canvas, ViewW / 2 - 90, 420, hasSave ? "CONTINUAR" : "JOGAR");
         DrawMenuBtn(canvas, ViewW / 2 - 90, 512, "HISTÓRIA");
+        DrawMenuBtn(canvas, ViewW - 150, 86, soundOn ? "SOM: LIGADO" : "SOM: DESLIGADO");
         if (hasSave)
             DrawText(canvas, "Brasas: " + BrasaCount() + "/4", ViewW / 2 - 90, 592, 25,
                 Color.Argb(220, 255, 217, 138), Paint.Align.Center, true);
-        DrawText(canvas, "v0.4.0 • pixel art detalhada • C# sem game engine", 36, ViewH - 30, 21,
+        DrawText(canvas, "v0.5.0 • animações novas • sons • C# sem game engine", 36, ViewH - 30, 21,
             Color.Argb(170, 220, 230, 220), Paint.Align.Left, false);
     }
 
@@ -1565,7 +2008,8 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         paint.StrokeWidth = 3;
         canvas.DrawRoundRect(rect, 20, 20, paint);
         paint.SetStyle(Paint.Style.Fill);
-        DrawText(canvas, label, cx, cy + 12, 34, Color.White, Paint.Align.Center, true);
+        DrawText(canvas, label, cx, cy + 12, label.Length > 11 ? 27 : 34,
+            Color.White, Paint.Align.Center, true);
     }
 
     private void DrawIntro(Canvas canvas)
@@ -1623,9 +2067,10 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         DrawText(canvas, "PAUSA", ViewW / 2, 218, 52, Color.Argb(255, 255, 240, 205), Paint.Align.Center, true);
         DrawText(canvas, "Brasas: " + BrasaCount() + "/4   •   " + RoomNow.Name, ViewW / 2, 272, 26,
             Color.Argb(255, 200, 230, 220), Paint.Align.Center, false);
-        DrawMenuBtn(canvas, ViewW / 2, 356, "CONTINUAR");
-        DrawMenuBtn(canvas, ViewW / 2, 448, "VOLTAR AO BANCO");
-        DrawMenuBtn(canvas, ViewW / 2, 540, "TÍTULO");
+        DrawMenuBtn(canvas, ViewW / 2, 330, "CONTINUAR");
+        DrawMenuBtn(canvas, ViewW / 2, 416, "VOLTAR AO BANCO");
+        DrawMenuBtn(canvas, ViewW / 2, 502, soundOn ? "SOM: LIGADO" : "SOM: DESLIGADO");
+        DrawMenuBtn(canvas, ViewW / 2, 588, "TÍTULO");
         DrawText(canvas, "quadro médio: " + frameMsAvg.ToString("0.0") + " ms",
             ViewW / 2, 618, 20, Color.Argb(150, 200, 215, 210), Paint.Align.Center, false);
     }
@@ -1649,8 +2094,9 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         canvas.DrawCircle(ViewW / 2, 330, 86, paint);
         paint.Color = Color.Argb(255, 255, 226, 150);
         canvas.DrawCircle(ViewW / 2, 330, 118, paint);
-        if (naraVictory != null)
-            DrawBmpFeetSize(canvas, naraVictory, ViewW / 2 - 230, 640, 160, 240);
+        var vicNara = naraVictoryF[(int)(time * 2.2) % 2];
+        if (vicNara != null)
+            DrawBmpFeetSize(canvas, vicNara, ViewW / 2 - 230, 640, 160, 240);
         DrawText(canvas, "A MANHÃ VOLTOU", ViewW / 2, 128, 72,
             Color.Argb(255, 62, 42, 18), Paint.Align.Center, true);
         DrawText(canvas, "As quatro Brasas reacenderam a Grande Lâmpada.\nAurélia acorda depois de cem anos de noite —\ne Vesper, enfraquecido, foge para as sombras.\n\nObrigado por jogar, Joao!",
@@ -1674,7 +2120,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
 
     private Btn ButtonAt(float x, float y)
     {
-        foreach (var b in new[] { Btn.Left, Btn.Right, Btn.Jump, Btn.Attack, Btn.Dash, Btn.Pause })
+        foreach (var b in new[] { Btn.Left, Btn.Right, Btn.Down, Btn.Jump, Btn.Attack, Btn.Dash, Btn.Pause })
         {
             if (b == Btn.Dash && !HasDash) continue;
             var (cx, cy, r) = ButtonGeom(b);
@@ -1688,9 +2134,10 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     {
         switch (b)
         {
-            case Btn.Jump: jumpBuffer = 0.12f; break;
+            case Btn.Jump: jumpBuffer = 0.15f; break;
             case Btn.Attack: TryAttack(); break;
             case Btn.Dash: TryDash(); break;
+            case Btn.Down: TryDrop(); break;
             case Btn.Pause:
                 if (state == State.Playing) state = State.Paused;
                 break;
@@ -1709,7 +2156,9 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         switch (state)
         {
             case State.Title:
-                if (Math.Abs(x - (ViewW / 2 - 90)) < 210 && Math.Abs(y - 512) < 52)
+                if (Math.Abs(x - (ViewW - 150)) < 210 && Math.Abs(y - 86) < 52)
+                    SetSoundOn(!soundOn);
+                else if (Math.Abs(x - (ViewW / 2 - 90)) < 210 && Math.Abs(y - 512) < 52)
                 {
                     introPage = 0;
                     state = State.Intro;
@@ -1726,18 +2175,20 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                 break;
             case State.Ability:
                 state = State.Playing;
+                PlaySfx("sfx-ui", 0.6f);
                 break;
             case State.Paused:
                 if (Math.Abs(x - ViewW / 2) < 210)
                 {
-                    if (Math.Abs(y - 356) < 48) state = State.Playing;
-                    else if (Math.Abs(y - 448) < 48)
+                    if (Math.Abs(y - 330) < 44) { state = State.Playing; PlaySfx("sfx-ui", 0.6f); }
+                    else if (Math.Abs(y - 416) < 44)
                     {
                         hp = 5;
                         EnterRoom(benchRoom, benchSpawnX, benchSpawnY);
                         state = State.Playing;
                     }
-                    else if (Math.Abs(y - 540) < 48) state = State.Title;
+                    else if (Math.Abs(y - 502) < 44) SetSoundOn(!soundOn);
+                    else if (Math.Abs(y - 588) < 44) state = State.Title;
                 }
                 break;
             case State.Victory:
@@ -1748,6 +2199,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
 
     private void StartPlaying()
     {
+        PlaySfx("sfx-ui", 0.7f);
         hp = 5;
         EnterRoom(benchRoom, benchSpawnX, benchSpawnY);
         state = State.Playing;
@@ -1790,7 +2242,15 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                  || action == MotionEventActions.Cancel)
         {
             if (action == MotionEventActions.Cancel) touchMap.Clear();
-            else touchMap.Remove(e.GetPointerId(index));
+            else
+            {
+                int pid = e.GetPointerId(index);
+                // pulo variavel no touch: soltar PULAR corta a subida
+                if (touchMap.TryGetValue(pid, out var released) && released == Btn.Jump
+                    && vy < -340 && !InWater() && doubleAnim <= 0)
+                    vy = -340;
+                touchMap.Remove(pid);
+            }
             RefreshMoveBtns();
         }
         return true;
@@ -1800,12 +2260,14 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     {
         if (keyCode == Keycode.DpadLeft || keyCode == Keycode.A) keyLeft = true;
         else if (keyCode == Keycode.DpadRight || keyCode == Keycode.D) keyRight = true;
+        else if (keyCode == Keycode.DpadDown || keyCode == Keycode.S) TryDrop();
         else if (e == null || e.RepeatCount == 0)
         {
             if (keyCode == Keycode.DpadUp || keyCode == Keycode.W
                 || keyCode == Keycode.Space || keyCode == Keycode.ButtonA)
             {
-                if (state == State.Playing) jumpBuffer = 0.12f;
+                keyJump = true;
+                if (state == State.Playing) jumpBuffer = 0.15f;
                 else TapScreen(ViewW / 2 - 90, 420);
             }
             else if (keyCode == Keycode.J || keyCode == Keycode.X || keyCode == Keycode.ButtonX)
@@ -1830,9 +2292,13 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     {
         if (keyCode == Keycode.DpadLeft || keyCode == Keycode.A) keyLeft = false;
         if (keyCode == Keycode.DpadRight || keyCode == Keycode.D) keyRight = false;
-        if ((keyCode == Keycode.Space || keyCode == Keycode.W || keyCode == Keycode.DpadUp)
-            && vy < -340 && !InWater())
-            vy = -340; // pulo variavel
+        if (keyCode == Keycode.Space || keyCode == Keycode.W || keyCode == Keycode.DpadUp
+            || keyCode == Keycode.ButtonA)
+        {
+            keyJump = false;
+            if (vy < -340 && !InWater() && doubleAnim <= 0)
+                vy = -340; // pulo variavel
+        }
         return true;
     }
 }
