@@ -56,7 +56,14 @@ android`, JDK 17 e Android SDK 33).
 
 ## Versão
 
-- **v0.3.0** (versionCode 3) — história de Aurélia, mapa em grade de
+- **v0.4.0** (versionCode 4) — pixel art refeita detalhe por detalhe:
+  Nara sombreada com capa/cabelo/agulha de cristal e animações
+  (idle, corrida, pulo, queda, dash com rastro, ataque com arco,
+  dano, vitória), Lume detalhada com asas animadas, inimigos com
+  identidade por área e 2 frames, tilesets seamless texturizados,
+  backgrounds parallax detalhados por área, props/HUD/botões novos
+  e escala dos sprites corrigida para a grade.
+- v0.3.0 (versionCode 3) — história de Aurélia, mapa em grade de
   tiles alinhado à Nara, salas conectadas com fade, bancos/placas,
   habilidades por Brasa, **pixel art** com assets editáveis e
   correções de performance (só tiles visíveis, sprites pré-escalados,

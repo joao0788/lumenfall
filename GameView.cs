@@ -6,7 +6,7 @@ using Android.Content;
 using Android.Graphics;
 using Android.Views;
 
-// LUMENFALL v0.3.0 — motor 2D proprio em C# (sem game engine).
+// LUMENFALL v0.4.0 — motor 2D proprio em C# (sem game engine).
 // Mundo em grade de tiles alinhada ao tamanho da Nara (referencia: Hollow Knight):
 // 1 tile = 64 unidades, Nara = 0,7 x 1,6 tile, camera ~20 x 11,25 tiles.
 // Performance: sprites pre-escalados no load, so tiles visiveis desenhados,
@@ -155,9 +155,12 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     private Bitmap?[] naraIdle = new Bitmap?[4];
     private Bitmap?[] naraRun = new Bitmap?[6];
     private Bitmap? naraJump, naraFall, naraDash, naraHurt, naraAttack, naraVictory;
-    private Bitmap?[] enemyGround = new Bitmap?[5];
-    private Bitmap?[] enemyFly = new Bitmap?[5];
-    private Bitmap? benchBmp, brasaBmp, archBmp, gateBmp;
+    private Bitmap?[,] enemyGround = new Bitmap?[5, 2];
+    private Bitmap?[,] enemyFly = new Bitmap?[5, 2];
+    private Bitmap?[] benchBmp = new Bitmap?[5];
+    private Bitmap?[] signBmp = new Bitmap?[5];
+    private Bitmap?[] lumeBmp = new Bitmap?[2];
+    private Bitmap? brasaBmp, archBmp, gateBmp, slashBmp, heartFull, heartEmpty;
     private Bitmap?[] propA = new Bitmap?[5];
     private Bitmap?[] propB = new Bitmap?[5];
     private Bitmap?[] backgrounds = new Bitmap?[5];
@@ -251,7 +254,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
 
     private void LoadSprites()
     {
-        // Assets pixel art v0.3.0: tile-fonte 32x32, Nara 32x48 (editaveis no navegador).
+        // Assets pixel art v0.4.0 detalhados: tile-fonte 32x32, Nara 32x48 (editaveis no navegador).
         var nara = LoadAsset("nara-pixel.png");
         var foes = LoadAsset("inimigos-pixel.png");
         var props = LoadAsset("props-pixel.png");
@@ -269,17 +272,25 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         naraAttack = FramePixel(nara, 32, 48, 1, 1, 2);
         naraHurt = FramePixel(nara, 32, 48, 2, 1, 2);
         naraVictory = FramePixel(nara, 32, 48, 3, 1, 2);
+        lumeBmp[0] = FramePixel(nara, 32, 48, 4, 1, 2);
+        lumeBmp[1] = FramePixel(nara, 32, 48, 5, 1, 2);
+        slashBmp = FramePixel(nara, 32, 48, 6, 1, 2);
 
         for (int area = 0; area < 5; area++)
         {
-            enemyGround[area] = FramePixel(foes, 32, 32, 0, area, 2);
-            enemyFly[area] = FramePixel(foes, 32, 32, 1, area, 2);
+            enemyGround[area, 0] = FramePixel(foes, 32, 32, 0, area, 2);
+            enemyGround[area, 1] = FramePixel(foes, 32, 32, 1, area, 2);
+            enemyFly[area, 0] = FramePixel(foes, 32, 32, 2, area, 2);
+            enemyFly[area, 1] = FramePixel(foes, 32, 32, 3, area, 2);
             propA[area] = FramePixel(props, 32, 48, 0, area, 2);
             propB[area] = FramePixel(props, 32, 48, 1, area, 2);
+            benchBmp[area] = FramePixel(props, 32, 48, 2, area < 4 ? area : 0, 2);
+            signBmp[area] = FramePixel(props, 32, 48, 3, area < 4 ? area : 0, 2);
             for (int k = 0; k < 8; k++)
                 tileBmps[area, k] = FramePixel(tiles, 32, 32, k, area, 2);
         }
-        benchBmp = FramePixel(props, 32, 48, 2, 0, 2);
+        heartFull = FramePixel(props, 32, 48, 2, 4, 2);
+        heartEmpty = FramePixel(props, 32, 48, 3, 4, 2);
         archBmp = FramePixel(props, 32, 48, 5, 2, 2);
         gateBmp = FramePixel(props, 32, 48, 5, 3, 2);
         brasaBmp = FramePixel(props, 32, 48, 4, 0, 2);
@@ -1112,7 +1123,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
             rect.Set(off + 1280, -90, off + 1280 + 1600, 810);
             canvas.DrawBitmap(bg, null, rect, bmpPaint);
         }
-        paint.Color = Color.Argb(120, 0, 0, 0);
+        paint.Color = Color.Argb(34, 0, 0, 0);
         canvas.DrawRect(0, 0, ViewW, ViewH, paint);
         if (area == 4) // Torre: luz quente crescendo
         {
@@ -1194,7 +1205,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                 {
                     var bmp = ((h >> 2) & 1) == 0 ? propA[room.Area] : propB[room.Area];
                     if (bmp != null && tx * Tile > camX - 200 && tx * Tile < camX + ViewW + 200)
-                        DrawBmpFeet(canvas, bmp, tx * Tile + Tile / 2, ty * Tile, 1, 150);
+                        DrawBmpFeet(canvas, bmp, tx * Tile + Tile / 2, ty * Tile, 1, 225);
                     break;
                 }
             }
@@ -1203,7 +1214,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
 
     private void DrawBmpFeet(Canvas canvas, Bitmap bmp, float cx, float feetY, int dir, int alpha = 255)
     {
-        float w = bmp.Width / 2f, h = bmp.Height / 2f;
+        float w = bmp.Width, h = bmp.Height;
         bmpPaint.Alpha = alpha;
         if (dir < 0)
         {
@@ -1252,17 +1263,13 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                 canvas.DrawBitmap(glowBmp, null, rect, bmpPaint);
                 bmpPaint.Alpha = 255;
             }
-            if (benchBmp != null) DrawBmpFeet(canvas, benchBmp, bx, by, 1);
+            var bench = benchBmp[room.Area];
+            if (bench != null) DrawBmpFeet(canvas, bench, bx, by, 1);
         }
         foreach (var s in room.Signs)
         {
-            paint.Color = new Color(AreaColors[room.Area, 0]);
-            canvas.DrawRect(s.X - 7, s.Y - 64, s.X + 7, s.Y, paint);
-            paint.Color = new Color(AreaColors[room.Area, 1]);
-            rect.Set(s.X - 30, s.Y - 112, s.X + 30, s.Y - 58);
-            canvas.DrawRoundRect(rect, 8, 8, paint);
-            paint.Color = Color.Argb(255, 255, 240, 200);
-            canvas.DrawCircle(s.X, s.Y - 85, 7, paint);
+            var sign = signBmp[room.Area];
+            if (sign != null) DrawBmpFeet(canvas, sign, s.X, s.Y, 1);
         }
         if (room.BrasaId >= 0 && (brasaMask & (1 << room.BrasaId)) == 0)
         {
@@ -1282,6 +1289,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
                 rect.Set(ax - 190, ay - 330, ax + 190, ay + 50);
                 canvas.DrawBitmap(glowBmp, null, rect, bmpPaint);
             }
+            if (archBmp != null) DrawBmpFeetSize(canvas, archBmp, ax, ay, 224, 336);
             paint.Color = new Color(0xC9A84C);
             canvas.DrawRect(ax - 46, ay - 120, ax + 46, ay, paint);
             paint.Color = new Color(0xFFE9A8);
@@ -1307,7 +1315,11 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         foreach (var e in enemies)
         {
             if (e.Dead) continue;
-            var bmp = e.Kind == 1 ? enemyFly[room.Area] : enemyGround[room.Area];
+            int eframe = (int)(time * 5f + e.Seed) % 2;
+            var bmp = e.Kind == 1 ? enemyFly[room.Area, eframe] : enemyGround[room.Area, eframe];
+            paint.Color = Color.Argb(90, 0, 0, 0);
+            rect.Set(e.X + 4, e.Y + e.H - 7, e.X + e.W - 4, e.Y + e.H + 3);
+            canvas.DrawOval(rect, paint);
             float bob = e.Kind == 1 ? (float)Math.Sin(time * 6 + e.Seed) * 4 : 0;
             if (bmp != null)
             {
@@ -1329,6 +1341,9 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     {
         if (invuln > 0 && hurtTime <= 0 && ((int)(time * 14) % 2 == 0) && state == State.Playing)
             bmpPaint.Alpha = 120;
+        paint.Color = Color.Argb(100, 0, 0, 0);
+        rect.Set(px + 2, py + PlayerH - 8, px + PlayerW - 2, py + PlayerH + 3);
+        canvas.DrawOval(rect, paint);
         Bitmap? bmp;
         if (hurtTime > 0) bmp = naraHurt;
         else if (attackTime > 0) bmp = naraAttack;
@@ -1336,18 +1351,29 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         else if (!grounded) bmp = vy < 0 ? naraJump : naraFall;
         else if (Math.Abs(vx) > 30) bmp = naraRun[(int)runAnim % 6];
         else bmp = naraIdle[(int)(time * 2.2) % 4];
+        if (dashTime > 0 && naraDash != null)
+        {
+            for (int i = 3; i >= 1; i--)
+                DrawBmpFeet(canvas, naraDash, px + PlayerW / 2 - facing * i * 26,
+                    py + PlayerH, facing, 52 + (3 - i) * 42);
+        }
         if (bmp != null)
             DrawBmpFeet(canvas, bmp, px + PlayerW / 2, py + PlayerH, facing);
         bmpPaint.Alpha = 255;
-        // arco da agulha
-        if (attackTime > 0)
+        // arco de corte da agulha (sprite pixel)
+        if (attackTime > 0 && slashBmp != null)
         {
-            paint.Color = Color.Argb(150, 180, 245, 255);
-            paint.SetStyle(Paint.Style.Stroke);
-            paint.StrokeWidth = 7;
-            rect.Set(px + PlayerW / 2 - 86, py - 6, px + PlayerW / 2 + 86, py + PlayerH + 10);
-            canvas.DrawArc(rect, facing > 0 ? -62 : 118, 124, false, paint);
-            paint.SetStyle(Paint.Style.Fill);
+            float cx = px + PlayerW / 2 + facing * 44;
+            bmpPaint.Alpha = (int)(Clamp(attackTime / 0.22f, 0, 1) * 255);
+            if (facing < 0)
+            {
+                canvas.Save();
+                canvas.Scale(-1, 1, cx, py + PlayerH / 2);
+            }
+            rect.Set(cx - 42, py - 8, cx + 42, py + PlayerH + 16);
+            canvas.DrawBitmap(slashBmp, null, rect, bmpPaint);
+            if (facing < 0) canvas.Restore();
+            bmpPaint.Alpha = 255;
         }
     }
 
@@ -1355,28 +1381,19 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     {
         if (glowBmp != null)
         {
-            float r = 74 + (float)Math.Sin(time * 4) * 8;
+            float r = 82 + (float)Math.Sin(time * 4) * 9;
             rect.Set(lumeX - r, lumeY - r, lumeX + r, lumeY + r);
-            bmpPaint.Alpha = 190;
+            bmpPaint.Alpha = 200;
             canvas.DrawBitmap(glowBmp, null, rect, bmpPaint);
             bmpPaint.Alpha = 255;
         }
-        float flap = (float)Math.Sin(time * 26) * 0.55f;
-        paint.Color = Color.Argb(255, 255, 196, 92);
-        canvas.Save();
-        canvas.Translate(lumeX, lumeY);
-        canvas.Rotate(flap * 34);
-        rect.Set(-26, -13, -2, 7);
-        canvas.DrawOval(rect, paint);
-        canvas.Restore();
-        canvas.Save();
-        canvas.Translate(lumeX, lumeY);
-        canvas.Rotate(-flap * 34);
-        rect.Set(2, -13, 26, 7);
-        canvas.DrawOval(rect, paint);
-        canvas.Restore();
-        paint.Color = Color.Argb(255, 255, 232, 170);
-        canvas.DrawCircle(lumeX, lumeY, 7.5f, paint);
+        var moth = lumeBmp[(int)(time * 11) % 2];
+        if (moth != null)
+        {
+            float bob = (float)Math.Sin(time * 7) * 3;
+            rect.Set(lumeX - 38, lumeY - 57 + bob, lumeX + 38, lumeY + 57 + bob);
+            canvas.DrawBitmap(moth, null, rect, bmpPaint);
+        }
     }
 
     private void DrawParticles(Canvas canvas)
@@ -1413,12 +1430,12 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         for (int i = 0; i < 5; i++)
         {
             float cx = 44 + i * 46, cy = 42;
-            paint.Color = i < hp ? Color.Argb(255, 255, 92, 92) : Color.Argb(110, 90, 90, 90);
-            path.Reset();
-            path.MoveTo(cx, cy + 15);
-            path.CubicTo(cx - 24, cy - 4, cx - 12, cy - 20, cx, cy - 8);
-            path.CubicTo(cx + 12, cy - 20, cx + 24, cy - 4, cx, cy + 15);
-            canvas.DrawPath(path, paint);
+            var heart = i < hp ? heartFull : heartEmpty;
+            if (heart != null)
+            {
+                rect.Set(cx - 22, cy - 33, cx + 22, cy + 33);
+                canvas.DrawBitmap(heart, null, rect, bmpPaint);
+            }
         }
         // Brasas + objetivo
         for (int i = 0; i < 4; i++)
@@ -1488,12 +1505,17 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
     {
         var (cx, cy, r) = ButtonGeom(b);
         bool active = touchMap.ContainsValue(b);
-        paint.Color = active ? Color.Argb(150, 127, 232, 200) : Color.Argb(84, 10, 24, 28);
+        paint.Color = Color.Argb(70, 0, 0, 0);
+        canvas.DrawCircle(cx, cy + 4, r, paint);
+        paint.Color = active ? Color.Argb(165, 23, 126, 122) : Color.Argb(96, 8, 26, 30);
         canvas.DrawCircle(cx, cy, r, paint);
-        paint.Color = Color.Argb(160, 255, 255, 255);
         paint.SetStyle(Paint.Style.Stroke);
-        paint.StrokeWidth = 2.5f;
-        canvas.DrawCircle(cx, cy, r, paint);
+        paint.Color = active ? Color.Argb(255, 255, 217, 138) : Color.Argb(190, 127, 232, 200);
+        paint.StrokeWidth = 3.5f;
+        canvas.DrawCircle(cx, cy, r - 2, paint);
+        paint.Color = Color.Argb(120, 255, 240, 200);
+        paint.StrokeWidth = 1.6f;
+        canvas.DrawCircle(cx, cy, r - 9, paint);
         paint.SetStyle(Paint.Style.Fill);
         DrawText(canvas, label, cx, cy + (label.Length > 2 ? 8 : 13),
             label.Length > 2 ? 22 : 34, Color.Argb(235, 255, 255, 255), Paint.Align.Center, true);
@@ -1529,7 +1551,7 @@ public class GameView : SurfaceView, ISurfaceHolderCallback
         if (hasSave)
             DrawText(canvas, "Brasas: " + BrasaCount() + "/4", ViewW / 2 - 90, 592, 25,
                 Color.Argb(220, 255, 217, 138), Paint.Align.Center, true);
-        DrawText(canvas, "v0.3.0 • C# sem game engine", 36, ViewH - 30, 21,
+        DrawText(canvas, "v0.4.0 • pixel art detalhada • C# sem game engine", 36, ViewH - 30, 21,
             Color.Argb(170, 220, 230, 220), Paint.Align.Left, false);
     }
 
